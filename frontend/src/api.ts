@@ -12,6 +12,11 @@ export type DiagnosisResult = {
   precautions: string[]
   disclaimer: string
 }
+export type DiagnosisChatHandoff = {
+  id: number
+  diagnosis: DiagnosisResult
+}
+export type AdvisorDiagnosisContext = Pick<DiagnosisResult, 'crop' | 'condition' | 'label' | 'score' | 'healthy' | 'uncertain' | 'top_predictions' | 'precautions' | 'disclaimer'>
 export type FarmProfile = {
   state: string
   district: string

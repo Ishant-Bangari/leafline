@@ -7,3 +7,4 @@
 .top-predictions{margin-top:12px}.top-predictions>strong{display:block;margin-bottom:6px;font-size:9px;color:#687466}.top-predictions>div{display:flex;flex-wrap:wrap;gap:5px}.top-predictions span{border:1px solid #edf0e9;border-radius:20px;padding:5px 8px;color:#788274;background:#fafbf8;font-size:8px}.analyze-button:disabled{opacity:.65;cursor:wait}
 
 .result-card.is-healthy .result-kicker,.result-card.is-healthy .result-heading h2,.result-card.is-healthy .confidence strong{color:#4f7651}.result-card.is-healthy .demo-dot{background:#6b9b60}.result-card.has-disease .result-kicker,.result-card.has-disease .result-heading h2,.result-card.has-disease .confidence strong{color:#b74e43}.result-card.has-disease .demo-dot{background:#c75b50}
+.brand-icon{background:transparent;padding:0;overflow:hidden}.brand-icon img{display:block;width:100%;height:100%;object-fit:contain}

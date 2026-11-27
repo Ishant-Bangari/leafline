@@ -2,4 +2,6 @@
 @media(max-width:900px){.advisor-layout{grid-template-columns:1fr}.advisor-side{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.advisor-hero{align-items:flex-start;flex-direction:column;padding:20px}.advisor-mode{font-size:7px}.advisor-side{grid-template-columns:1fr}.advisor-card{padding:14px}.field-advisory-head{align-items:flex-start;flex-direction:column}.field-advisory-actions{flex-direction:column;gap:8px}.field-advisory-empty{grid-template-columns:1fr}.source-links{grid-template-columns:1fr}}
 .source-links a>span{font-weight:700;color:#58734f;line-height:1.45}.source-links small{display:block;margin-top:2px}
+.chat-scan-context{display:block;margin-top:7px;padding-top:7px;border-top:1px solid #dce7d5;color:#60745a;font-size:8px}
+.advisor-error button{display:block;margin-top:7px;border:1px solid #e4c3b5;border-radius:6px;background:#fff8f3;color:#8a482f;padding:6px 8px;font-size:8px;font-weight:700}
 .adviser-prose{white-space:pre-line}
