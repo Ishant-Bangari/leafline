@@ -1,8 +1,8 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
-import { AdvisorReply, AdvisorWeather, apiRequest, FarmProfile } from './api'
+import { AdvisorReply, AdvisorWeather, apiRequest, FarmProfile, DiagnosisChatHandoff, AdvisorDiagnosisContext } from './api'
 
 const cropOptions = ['Cotton', 'Soybean', 'Rice', 'Wheat', 'Sorghum', 'Pearl millet', 'Chickpea', 'Onion', 'Sugarcane', 'Tomato', 'Potato']
-type ChatTurn = { question: string; reply: AdvisorReply }
+type ChatTurn = { question: string; reply: AdvisorReply; scan?: { crop: string; condition: string; score: number } }
 
 function prettyName(value: string) {
   return value.trim().replace(/\b\w/g, letter => letter.toUpperCase())
@@ -24,7 +24,11 @@ function officialStateName(value: string) {
   return aliases[trimmed.toLowerCase()] ?? prettyName(trimmed)
 }
 
-export default function FarmAdvisor({ weather }: { weather: AdvisorWeather }) {
+export default function FarmAdvisor({ weather, initialCase, onInitialCaseSent }: {
+  weather: AdvisorWeather
+  initialCase: DiagnosisChatHandoff | null
+  onInitialCaseSent: () => void
+}) {
   const [profile, setProfile] = useState<FarmProfile>({ state: 'Maharashtra', district: '', crops: [], language: 'en', soil_type: '', irrigation: '' })
   const [question, setQuestion] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>([])
@@ -32,7 +36,9 @@ export default function FarmAdvisor({ weather }: { weather: AdvisorWeather }) {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [retryCase, setRetryCase] = useState<DiagnosisChatHandoff | null>(null)
   const chatTurnsRef = useRef<HTMLDivElement>(null)
+  const submittedCaseRef = useRef<number | null>(null)
 
   useEffect(() => {
     apiRequest<FarmProfile>('/api/advisor/profile').then(setProfile).catch(() => setError('Could not load your farm profile.'))
@@ -58,28 +64,55 @@ export default function FarmAdvisor({ weather }: { weather: AdvisorWeather }) {
     finally { setSaving(false) }
   }
 
-  const ask = async (text = question) => {
+  const ask = async (text = question, caseToSend: DiagnosisChatHandoff | null = null) => {
     const prompt = text.trim()
     if (prompt.length < 2 || busy) return
     setBusy(true); setError(''); setQuestion('')
     try {
+      const chatPayload = {
+        message: prompt,
+        language: profile.language,
+        crop: caseToSend?.diagnosis.crop ?? profile.crops[0] ?? '',
+        weather,
+        context: turns.slice(-6).map(turn => ({ question: turn.question, answer: turn.reply.answer })),
+        case_diagnosis: caseToSend ? {
+          crop: caseToSend.diagnosis.crop,
+          condition: caseToSend.diagnosis.condition,
+          label: caseToSend.diagnosis.label,
+          score: caseToSend.diagnosis.score,
+          healthy: caseToSend.diagnosis.healthy,
+          uncertain: caseToSend.diagnosis.uncertain,
+          top_predictions: caseToSend.diagnosis.top_predictions,
+          precautions: caseToSend.diagnosis.precautions,
+          disclaimer: caseToSend.diagnosis.disclaimer,
+        } satisfies AdvisorDiagnosisContext : null,
+      }
       const reply = await apiRequest<AdvisorReply>('/api/advisor/chat', {
         method: 'POST',
-        body: JSON.stringify({
-          message: prompt,
-          language: profile.language,
-          crop: profile.crops[0] ?? '',
-          weather,
-          context: turns.slice(-6).map(turn => ({ question: turn.question, answer: turn.reply.answer })),
-        }),
+        body: JSON.stringify(chatPayload),
       })
-      setTurns(current => [...current, { question: prompt, reply }])
-    } catch {
+      setTurns(current => [...current, {
+        question: prompt,
+        reply,
+        ...(caseToSend ? { scan: { crop: caseToSend.diagnosis.crop, condition: caseToSend.diagnosis.condition, score: caseToSend.diagnosis.score } } : {}),
+      }])
+      setRetryCase(null)
+      if (caseToSend) onInitialCaseSent()
+    } catch (reason) {
       setQuestion(prompt)
-      setError('Could not get a reply just now. Your question is still here; please try again.')
+      if (caseToSend) setRetryCase(caseToSend)
+      setError(reason instanceof Error ? reason.message : 'Could not get a reply just now. Your question is still here; please try again.')
     }
     finally { setBusy(false) }
   }
+
+  useEffect(() => {
+    if (!initialCase || submittedCaseRef.current === initialCase.id) return
+    submittedCaseRef.current = initialCase.id
+    const diagnosis = initialCase.diagnosis
+    const firstMessage = 'Can you explain this plant scan, including possible causes and symptoms I should check, and suggest safe next steps?'
+    void ask(firstMessage, initialCase)
+  }, [initialCase?.id])
 
   const hindi = profile.language === 'hi'
   const suggestions = hindi
@@ -103,13 +136,13 @@ export default function FarmAdvisor({ weather }: { weather: AdvisorWeather }) {
         <div className="chat-context"><span>{weather.place ? `Weather: ${weather.place}` : 'Weather: add a location in the top bar'}</span><span>{profile.crops.length ? `Crops: ${profile.crops.slice(0, 2).join(', ')}${profile.crops.length > 2 ? ` +${profile.crops.length - 2}` : ''}` : 'Add your crops in farm profile'}</span></div>
         <div className="chat-turns" aria-live="polite" ref={chatTurnsRef}>
           {turns.length === 0 ? <div className="chat-welcome"><span className="chat-leaf">✳</span><strong>{hindi ? 'फसल और मौसम के बारे में पूछें' : 'Ask about crops, symptoms, or weather'}</strong><p>{hindi ? 'सवाल पूछें और आपको काम के अगले कदम तथा भरोसेमंद स्रोत मिलेंगे।' : 'Get useful next steps with links to trusted agricultural sources.'}</p></div> : turns.map((turn, index) => <article className="chat-turn" key={`${index}-${turn.question}`}>
-            <div className="farmer-question">{turn.question}</div><div className="adviser-answer"><p className="adviser-prose">{turn.reply.answer}</p>{turn.reply.actions.length > 0 && <><strong>{hindi ? 'अगले कदम' : 'Practical next steps'}</strong><ul>{turn.reply.actions.map((action, actionIndex) => <li key={`${index}-${actionIndex}`}>{action}</li>)}</ul></>}{turn.reply.sources.length > 0 && <><strong>{sourceSectionLabel(turn.reply.mode)}</strong><div className="source-links">{turn.reply.sources.map(source => <a key={source.url} href={source.url} target="_blank" rel="noreferrer"><span>{source.title}</span><small>{source.publisher} ↗</small></a>)}</div></>}<small className="answer-mode">{replyModeLabel(turn.reply.mode)}</small></div>
+            <div className="farmer-question">{turn.question}{turn.scan && <span className="chat-scan-context">Plant scan: {turn.scan.crop} - {turn.scan.condition} ({Math.round(turn.scan.score * 100)}% score)</span>}</div><div className="adviser-answer"><p className="adviser-prose">{turn.reply.answer}</p>{turn.reply.actions.length > 0 && <><strong>{hindi ? 'अगले कदम' : 'Practical next steps'}</strong><ul>{turn.reply.actions.map((action, actionIndex) => <li key={`${index}-${actionIndex}`}>{action}</li>)}</ul></>}{turn.reply.sources.length > 0 && <><strong>{sourceSectionLabel(turn.reply.mode)}</strong><div className="source-links">{turn.reply.sources.map(source => <a key={source.url} href={source.url} target="_blank" rel="noreferrer"><span>{source.title}</span><small>{source.publisher} ↗</small></a>)}</div></>}<small className="answer-mode">{replyModeLabel(turn.reply.mode)}</small></div>
           </article>)}
           {busy && <div className="advisor-thinking"><span/> {hindi ? 'सलाह तैयार हो रही है…' : 'Preparing guidance…'}</div>}
         </div>
         <div className="prompt-chips">{suggestions.map(suggestion => <button key={suggestion} onClick={() => void ask(suggestion)}>{suggestion}</button>)}</div>
         <form className="advisor-input" onSubmit={event => { event.preventDefault(); void ask() }}><input value={question} onChange={event => setQuestion(event.target.value)} placeholder={hindi ? 'अपने खेत के बारे में पूछें…' : 'Ask about your field…'} maxLength={1200} aria-label="Ask the farm adviser"/><button className="primary-button" disabled={busy || question.trim().length < 2}>{busy ? '…' : (hindi ? 'पूछें' : 'Ask')} <span aria-hidden="true">↑</span></button></form>
-        {error && <div className="advisor-error" role="alert">{error}</div>}
+        {error && <div className="advisor-error" role="alert">{error}{retryCase && <button type="button" onClick={() => void ask(question || 'Please review the attached plant scan and give safe next steps.', retryCase)}>Retry scan question</button>}</div>}
         <p className="advisor-disclaimer">{hindi ? 'यह शुरुआती, सामान्य मार्गदर्शन है। रोग की पुष्टि और उपचार से पहले स्थानीय कृषि विशेषज्ञ से बात करें।' : 'This is general, early guidance. Confirm diagnosis and treatment with a local agriculture expert.'}</p>
       </section>
 
@@ -123,7 +156,7 @@ export default function FarmAdvisor({ weather }: { weather: AdvisorWeather }) {
           <button className="save-farm-profile" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save farm profile'}</button>
           {message && <div className="profile-saved" role="status">{message}</div>}
         </form>
-        <div className="advisor-card official-sources"><div className="advisor-eyebrow">LOCAL KNOWLEDGE</div><h3>Check the latest advice</h3><p>Weather and crop guidance can change. See the newest local bulletin before making a field decision.</p>{profile.district.trim() && <a href={`https://imdagrimet.gov.in/Services/DistrictBulletin.php?district=${encodeURIComponent(profile.district.trim())}&language=English&state=${encodeURIComponent(officialStateName(profile.state))}`} target="_blank" rel="noreferrer">IMD district bulletin · {prettyName(profile.district)} ↗</a>}<a href="https://imdagrimet.gov.in/cropAdvisory_3.php" target="_blank" rel="noreferrer">IMD crop advisories ↗</a>{officialStateName(profile.state) === 'Maharashtra' && <a href="https://mpkv.ac.in/Research/ResearchTechRecomm" target="_blank" rel="noreferrer">MPKV Maharashtra crop recommendations ↗</a>}<a href="https://icar.org.in/farmers-corner" target="_blank" rel="noreferrer">ICAR Farmers Corner ↗</a></div>
+        <div className="advisor-card official-sources"><div className="advisor-eyebrow">LOCAL KNOWLEDGE</div><h3>Check the latest advice</h3><p>Weather and crop guidance can change. See the newest local bulletin before making a field decision.</p>{profile.district.trim() && <a href={`https://imdagrimet.gov.in/Services/DistrictBulletin.php?district=${encodeURIComponent(prettyName(profile.district))}&language=English&state=${encodeURIComponent(officialStateName(profile.state))}`} target="_blank" rel="noreferrer">IMD district bulletin · {prettyName(profile.district)} ↗</a>}<a href="https://imdagrimet.gov.in/cropAdvisory_3.php" target="_blank" rel="noreferrer">IMD crop advisories ↗</a>{officialStateName(profile.state) === 'Maharashtra' && <a href="https://mpkv.ac.in/Research/ResearchTechRecomm" target="_blank" rel="noreferrer">MPKV Maharashtra crop recommendations ↗</a>}<a href="https://icar.org.in/farmers-corner" target="_blank" rel="noreferrer">ICAR Farmers Corner ↗</a></div>
       </aside>
     </div>
   </section>
