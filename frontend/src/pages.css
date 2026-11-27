@@ -1,6 +1,7 @@
 .auth-loading{min-height:100vh;display:grid;place-content:center;justify-items:center;gap:10px;background:#f7f8f2;color:#798579;font-size:11px}.auth-loading .brand-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:#e6f0e3;color:#3d724b}.auth-loading p{margin:0}
-.page-view-mode>.scan-card,.page-view-mode>.inline-notice,.page-view-mode>.result-card,.page-view-mode>.section-heading,.page-view-mode>.overview-grid{display:none}
+.page-view-mode>.scan-card,.page-view-mode>.inline-notice,.page-view-mode>.result-card,.page-view-mode>.section-heading,.page-view-mode>.overview-grid,.page-view-mode>.field-advisory{display:none}
 .scan-view>.section-heading,.scan-view>.overview-grid{display:none}
+.scan-view>.field-advisory{display:none}
 .profile-link{min-width:0;flex:1;display:flex;align-items:center;gap:10px;border:0;background:transparent;text-align:left;padding:0;color:inherit}
 .signout-shortcut{border:0;background:transparent;color:#899489;padding:5px 2px;font-size:8px;font-weight:600}.signout-shortcut:hover{color:#a5533d}
 .season-card{width:100%;text-align:left;font:inherit;cursor:pointer}.season-card .season-icon{font-size:inherit;color:#bd8b35}.season-copy{display:grid;gap:3px;flex:1}.season-copy strong{font-size:10px;color:#435144}.season-copy span{font-size:9px;color:#929b8f}

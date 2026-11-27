@@ -1,6 +1,7 @@
 import { ChangeEvent, DragEvent, FormEvent, useEffect, useRef, useState } from 'react'
 import AuthScreen from './AuthScreen'
-import { Account, apiRequest, DiagnosisResult, PlantRecord } from './api'
+import FarmAdvisor from './FarmAdvisor'
+import { Account, AdvisorReply, apiRequest, DiagnosisResult, PlantRecord } from './api'
 
 type IconName = 'grid' | 'scan' | 'leaf' | 'book' | 'settings' | 'help' | 'bell' | 'chevron' | 'sun' | 'droplet' | 'wind' | 'camera' | 'upload' | 'arrow' | 'clock' | 'check' | 'alert' | 'close' | 'plus' | 'spark' | 'shield'
 
@@ -26,7 +27,7 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
 }
 
 const navItems: { icon: IconName; label: string }[] = [
-  { icon: 'grid', label: 'Overview' }, { icon: 'scan', label: 'Plant scan' },
+  { icon: 'grid', label: 'Overview' }, { icon: 'spark', label: 'Farm advisor' }, { icon: 'scan', label: 'Plant scan' },
   { icon: 'leaf', label: 'My plants' }, { icon: 'book', label: 'Plant guide' },
 ]
 
@@ -77,6 +78,8 @@ function App() {
   const [placeMatches, setPlaceMatches] = useState<Place[]>([])
   const [weatherLoading, setWeatherLoading] = useState(false)
   const [weatherError, setWeatherError] = useState('')
+  const [fieldBriefing, setFieldBriefing] = useState<AdvisorReply | null>(null)
+  const [briefingLoading, setBriefingLoading] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
   const diagnosisRequestRef = useRef(0)
@@ -96,6 +99,20 @@ function App() {
     setProfileName(account.full_name)
     apiRequest<PlantRecord[]>('/api/plants').then(setPlants).catch(() => setPlants([]))
   }, [account?.id])
+
+  useEffect(() => {
+    if (!account || !weather || !place) { setFieldBriefing(null); return }
+    setBriefingLoading(true)
+    const query = new URLSearchParams({
+      place: place.name,
+      temperature_c: String(weather.current.temperature_2m),
+      humidity_pct: String(weather.current.relative_humidity_2m),
+      wind_kmh: String(weather.current.wind_speed_10m),
+      rain_probability: String(Math.max(...weather.daily.precipitation_probability_max)),
+    })
+    apiRequest<AdvisorReply>(`/api/advisor/briefing?${query}`)
+      .then(setFieldBriefing).catch(() => setFieldBriefing(null)).finally(() => setBriefingLoading(false))
+  }, [account?.id, weather, place])
 
   useEffect(() => {
     if (cameraOpen && cameraStream && videoRef.current) {
@@ -255,6 +272,20 @@ function App() {
 
         {activeNav === 'My plants' && <section className="nav-page"><div className="nav-page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> YOUR GROWING SPACE</div><h2>My plants</h2><p>Keep a simple list of the crops you’re caring for.</p></div></div>{pageMessage && <div className="page-message">{pageMessage}</div>}<form className="plant-add-form" onSubmit={addPlant}><label>Plant or plot name<input value={plantName} onChange={event => setPlantName(event.target.value)} required minLength={1} maxLength={80} placeholder="e.g. North field"/></label><label>Crop<select value={plantCrop} onChange={event => setPlantCrop(event.target.value)}><option>Tomato</option><option>Wheat</option><option>Cotton</option><option>Rice</option><option>Maize</option><option>Potato</option><option>Other</option></select></label><button type="submit" className="primary-button"><Icon name="plus" size={15}/> Add plant</button></form>{plants.length ? <div className="plant-list">{plants.map(plant => <article className="plant-row" key={plant.id}><span className="plant-row-icon"><Icon name="leaf" size={18}/></span><span className="plant-row-copy"><strong>{plant.name}</strong><small>{plant.crop}</small></span><button className="remove-plant" onClick={() => removePlant(plant)} aria-label={`Remove ${plant.name}`}><Icon name="close" size={16}/></button></article>)}</div> : <div className="page-empty"><span className="page-empty-icon"><Icon name="leaf" size={24}/></span><h3>Your growing space starts here</h3><p>Add a crop above to keep your plant notes together. You can connect scans to a saved crop later.</p></div>}</section>}
 
+        {activeNav === 'Farm advisor' && <FarmAdvisor weather={{
+          place: place?.name ?? '',
+          temperature_c: weather?.current.temperature_2m,
+          humidity_pct: weather?.current.relative_humidity_2m,
+          wind_kmh: weather?.current.wind_speed_10m,
+          forecast_days: weather?.daily.time.map((date, index) => ({
+            time: date,
+            temperature_2m_max: weather.daily.temperature_2m_max[index],
+            temperature_2m_min: weather.daily.temperature_2m_min[index],
+            precipitation_sum: weather.daily.precipitation_sum[index],
+            precipitation_probability_max: weather.daily.precipitation_probability_max[index],
+          })) ?? [],
+        }}/>}
+
         {activeNav === 'Plant guide' && <section className="nav-page"><div className="nav-page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> FIELD NOTES</div><h2>Plant guide</h2><p>Simple checks to help you understand what your plants may need.</p></div></div><div className="guide-grid"><article className="guide-card"><span className="guide-number">01 · PHOTO CHECK</span><h3>Take a useful leaf photo</h3><p>Use daylight when possible. Keep the leaf in focus and include the whole leaf plus a close view of any spots.</p><ul><li>Choose a leaf showing the change</li><li>Avoid strong shadows and glare</li><li>Include more than one affected leaf if you can</li></ul></article><article className="guide-card"><span className="guide-number">02 · OBSERVE</span><h3>Notice how it is changing</h3><p>Write down when you first saw the change and whether it is spreading to nearby plants.</p><ul><li>Check both sides of a leaf</li><li>Look at new and older growth</li><li>Note recent rain, heat, or watering</li></ul></article><article className="guide-card guide-card-warm"><span className="guide-number">03 · TREAT CAREFULLY</span><h3>Confirm before treatment</h3><p>Leaf symptoms can have several causes. Ask a local agriculture worker before using a pesticide.</p><ul><li>Follow the product label and local rules</li><li>Use the stated protective equipment</li><li>Keep people and animals away as directed</li></ul></article></div><div className="guide-note"><Icon name="shield" size={17}/><span>This guide is general information and cannot confirm a diagnosis. Follow local agricultural advice for your crop.</span></div></section>}
 
         {activeNav === 'Settings' && <section className="nav-page"><div className="nav-page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> YOUR ACCOUNT</div><h2>Settings</h2><p>Manage the basic details on your Leafline account.</p></div></div>{pageMessage && <div className="page-message">{pageMessage}</div>}<form className="settings-form" onSubmit={saveProfile}><label>Display name<input value={profileName} onChange={event => setProfileName(event.target.value)} required minLength={2} maxLength={80}/></label><label>Email address<input value={account.email} disabled/><small>Email changes aren’t available yet.</small></label><button className="primary-button" type="submit">Save changes <Icon name="arrow" size={15}/></button></form><div className="settings-session"><div><strong>Signed in</strong><span>{account.email}</span></div><button className="signout-button" onClick={signOut}>Sign out</button></div></section>}
@@ -277,6 +308,8 @@ function App() {
         <section className="overview-grid"><article className="stat-card plants-card"><div className="card-top"><div className="stat-icon green"><Icon name="leaf" size={19}/></div><span className="card-label">MY PLANTS</span><button className="mini-menu" onClick={() => setActiveNav('My plants')} aria-label="Open my plants">···</button></div><div className="stat-number">{plants.length.toString().padStart(2, '0')} <span>plants saved</span></div><div className="plant-chip-row">{plants.slice(0, 3).map(plant => <span className="plant-chip" key={plant.id}><i/>{plant.crop}</span>)}{plants.length === 0 && <span className="plants-empty-chip">No plants added yet</span>}{plants.length > 3 && <span className="plant-chip more">+{plants.length - 3}</span>}</div><div className="card-foot"><button className="card-link" onClick={() => setActiveNav('My plants')}>Manage your growing space</button><Icon name="arrow" size={15}/></div></article>
           <article className="stat-card weather-card"><div className="card-top"><div className="stat-icon yellow"><Icon name="sun" size={19}/></div><span className="card-label">{weather ? 'LOCAL CONDITIONS' : 'WEATHER FORECAST'}</span><button className="refresh-weather" onClick={() => setLocationOpen(true)}>{place ? 'Change' : 'Set location'}</button></div>{weather ? <><div className="condition-main"><strong>{weatherDescription(weather.current.weather_code)} in {place?.name}</strong><span>Current conditions · weather data by Open-Meteo</span></div><div className="weather-stats"><div><Icon name="sun" size={16}/><span><b>{Math.round(weather.current.temperature_2m)}°C</b><small>Temperature</small></span></div><div><Icon name="droplet" size={16}/><span><b>{weather.current.relative_humidity_2m}%</b><small>Humidity</small></span></div><div><Icon name="wind" size={16}/><span><b>{Math.round(weather.current.wind_speed_10m)} km/h</b><small>Wind</small></span></div></div></> : <><div className="condition-main"><strong>{weatherLoading ? 'Loading local forecast…' : 'See weather near your field'}</strong><span>Choose a town or share your device location</span></div><button className="weather-cta" onClick={() => setLocationOpen(true)}>Add a location <Icon name="arrow" size={14}/></button></>}</article>
           <article className="forecast-card">{weather ? <><div className="forecast-head"><div><div className="tip-top"><span className="tip-sun"><Icon name="sun" size={16}/></span><span>5-DAY FORECAST</span></div><h3>{place?.name} outlook</h3></div><button onClick={() => setLocationOpen(true)}>Change location</button></div><div className="forecast-days">{weather.daily.time.map((date, index) => <div className="forecast-day" key={date}><span>{dayLabel(date, index)}</span><strong>{weatherDescription(weather.daily.weather_code[index])}</strong><b>{Math.round(weather.daily.temperature_2m_max[index])}° <i>{Math.round(weather.daily.temperature_2m_min[index])}°</i></b><small><Icon name="droplet" size={12}/>{weather.daily.precipitation_probability_max[index]}% · {weather.daily.precipitation_sum[index]} mm</small></div>)}</div><div className="forecast-source">Forecast from <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>. Weather helps with planning; it does not diagnose plant disease.</div></> : <><div className="forecast-head"><div><div className="tip-top"><span className="tip-sun"><Icon name="spark" size={16}/></span><span>PLANT HEALTH OUTLOOK</span></div><h3>Spot conditions to watch</h3></div></div><p className="risk-placeholder">Once your location and crop are selected, this area can combine local weather with crop-specific guidance. Weather by itself can’t confirm or predict a disease.</p><button className="weather-cta" onClick={() => setLocationOpen(true)}>Set location to start <Icon name="arrow" size={14}/></button></>}</article></section>
+        {fieldBriefing && <section className="field-advisory"><div className="field-advisory-head"><div><span className="advisor-eyebrow">FIELD WATCH · {place?.name}</span><h3>{briefingLoading ? 'Refreshing your field notes…' : fieldBriefing.answer}</h3></div><button onClick={() => setActiveNav('Farm advisor')}>Open Farm Advisor <Icon name="arrow" size={15}/></button></div><div className="field-advisory-actions">{fieldBriefing.actions.slice(0, 2).map((action, index) => <div key={index}><span>{String(index + 1).padStart(2, '0')}</span>{action}</div>)}</div><div className="field-advisory-source">Based on local forecast · Not a disease prediction · <a href={fieldBriefing.sources[0]?.url} target="_blank" rel="noreferrer">{fieldBriefing.sources[0]?.title ?? 'IMD crop advisory'} ↗</a></div></section>}
+        {!weather && <section className="field-advisory field-advisory-empty"><div><span className="advisor-eyebrow">FIELD WATCH</span><h3>Connect your local forecast to get practical field reminders</h3><p>Weather helps with planning, while your crop and field observations guide the next step.</p></div><button onClick={() => setLocationOpen(true)}>Add a location <Icon name="arrow" size={15}/></button></section>}
         <footer className="footer"><span>Made for the people who grow our food <span className="footer-heart">♥</span></span><span>Leafline <span className="footer-sep">·</span> Your field companion</span></footer>
       </div>
     </main>

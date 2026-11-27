@@ -17,6 +17,10 @@ Replace `SECRET_KEY` in `.env` with a random value from:
 .\.venv-training\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
+Generative chat uses Google's `google-genai` Python SDK by default. Create an API key in [Google AI Studio](https://aistudio.google.com/apikey), put it in `GEMINI_API_KEY` in `backend\.env`, and keep it out of the frontend and chat. The default model is `gemini-flash-latest`; the backend uses the `v1beta` API because this alias is available there. The backend creates a chat for each request and sends up to six recent turns from the browser as context; it does not save chat history in the app database. Free-tier limits and data terms apply, so avoid real farmer or personal data while testing. With no Gemini key, the app uses limited rules-based replies. Set `ADVISOR_PROVIDER=huggingface` to use the optional Hugging Face adapter instead.
+
+The adviser sends the current question, farm profile, available forecast, and up to six previous exchanges held in the browser session. It does not save chat history to the database. It links to official reference pages but does not fetch their contents yet, so the model is instructed not to claim that a link supports a specific statement.
+
 Then start the API:
 
 ```powershell

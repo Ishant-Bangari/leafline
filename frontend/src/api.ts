@@ -12,6 +12,27 @@ export type DiagnosisResult = {
   precautions: string[]
   disclaimer: string
 }
+export type FarmProfile = {
+  state: string
+  district: string
+  crops: string[]
+  language: 'en' | 'hi'
+  soil_type: string
+  irrigation: string
+}
+export type AdvisorWeather = {
+  place: string
+  temperature_c?: number
+  humidity_pct?: number
+  wind_kmh?: number
+  forecast_days: { time?: string; temperature_2m_max?: number; temperature_2m_min?: number; precipitation_sum?: number; precipitation_probability_max: number }[]
+}
+export type AdvisorReply = {
+  answer: string
+  actions: string[]
+  sources: { title: string; url: string; publisher: string }[]
+  mode: string
+}
 
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 
