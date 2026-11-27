@@ -1,0 +1,34 @@
+export type Account = { id: number; full_name: string; email: string }
+export type PlantRecord = { id: number; name: string; crop: string }
+export type PredictionClass = { label: string; condition: string; score: number }
+export type DiagnosisResult = {
+  crop: string
+  condition: string
+  label: string
+  score: number
+  healthy: boolean
+  uncertain: boolean
+  top_predictions: PredictionClass[]
+  precautions: string[]
+  disclaimer: string
+}
+
+const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
+
+export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData
+  if (init.body && !isFormData && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: 'include',
+    headers,
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { detail?: string | { msg?: string }[] }
+    const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).filter(Boolean).join(' ') : body.detail
+    throw new Error(detail || `Request failed (${response.status}).`)
+  }
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}

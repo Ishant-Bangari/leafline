@@ -1,4 +1,6 @@
 import { ChangeEvent, DragEvent, FormEvent, useEffect, useRef, useState } from 'react'
+import AuthScreen from './AuthScreen'
+import { Account, apiRequest, DiagnosisResult, PlantRecord } from './api'
 
 type IconName = 'grid' | 'scan' | 'leaf' | 'book' | 'settings' | 'help' | 'bell' | 'chevron' | 'sun' | 'droplet' | 'wind' | 'camera' | 'upload' | 'arrow' | 'clock' | 'check' | 'alert' | 'close' | 'plus' | 'spark' | 'shield'
 
@@ -52,10 +54,20 @@ function dayLabel(date: string, index: number) {
 }
 
 function App() {
+  const [account, setAccount] = useState<Account | null>(null)
+  const [authChecking, setAuthChecking] = useState(true)
+  const [plants, setPlants] = useState<PlantRecord[]>([])
+  const [plantName, setPlantName] = useState('')
+  const [plantCrop, setPlantCrop] = useState('Tomato')
+  const [profileName, setProfileName] = useState('')
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [pageMessage, setPageMessage] = useState('')
   const [activeNav, setActiveNav] = useState('Overview')
   const [image, setImage] = useState<string | null>(null)
+  const [imageFile, setImageFile] = useState<File | null>(null)
   const [fileName, setFileName] = useState('')
-  const [analyzed, setAnalyzed] = useState(false)
+  const [diagnosis, setDiagnosis] = useState<DiagnosisResult | null>(null)
+  const [analyzing, setAnalyzing] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [notice, setNotice] = useState('')
   const [weather, setWeather] = useState<Weather | null>(null)
@@ -67,9 +79,23 @@ function App() {
   const [weatherError, setWeatherError] = useState('')
   const [cameraOpen, setCameraOpen] = useState(false)
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
+  const diagnosisRequestRef = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const today = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
+
+  useEffect(() => {
+    apiRequest<Account>('/api/auth/me')
+      .then(setAccount)
+      .catch(() => setAccount(null))
+      .finally(() => setAuthChecking(false))
+  }, [])
+
+  useEffect(() => {
+    if (!account) { setPlants([]); return }
+    setProfileName(account.full_name)
+    apiRequest<PlantRecord[]>('/api/plants').then(setPlants).catch(() => setPlants([]))
+  }, [account?.id])
 
   useEffect(() => {
     if (cameraOpen && cameraStream && videoRef.current) {
@@ -82,15 +108,30 @@ function App() {
 
   const acceptFile = (file?: File) => {
     if (!file) return
-    if (!file.type.startsWith('image/')) { setNotice('Please choose an image file, such as JPG or PNG.'); return }
+    if (!['image/jpeg', 'image/png'].includes(file.type)) { setNotice('Please choose a JPG or PNG image.'); return }
     if (file.size > 10 * 1024 * 1024) { setNotice('This photo is larger than 10 MB. Please choose a smaller image.'); return }
+    diagnosisRequestRef.current += 1
+    setAnalyzing(false)
     if (image) URL.revokeObjectURL(image)
-    setImage(URL.createObjectURL(file)); setFileName(file.name); setAnalyzed(false); setNotice('')
+    setImage(URL.createObjectURL(file)); setImageFile(file); setFileName(file.name); setDiagnosis(null); setNotice('')
     if (fileRef.current) fileRef.current.value = ''
   }
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => acceptFile(event.target.files?.[0])
   const onDrop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files[0]) }
-  const scanAgain = () => { if (image) URL.revokeObjectURL(image); setImage(null); setFileName(''); setAnalyzed(false); if (fileRef.current) fileRef.current.value = '' }
+  const scanAgain = () => { diagnosisRequestRef.current += 1; setAnalyzing(false); if (image) URL.revokeObjectURL(image); setImage(null); setImageFile(null); setFileName(''); setDiagnosis(null); setNotice(''); if (fileRef.current) fileRef.current.value = '' }
+  const analyzeImage = async () => {
+    if (!imageFile || analyzing) return
+    const requestId = ++diagnosisRequestRef.current
+    setAnalyzing(true); setNotice('')
+    try {
+      const formData = new FormData()
+      formData.append('image', imageFile)
+      const result = await apiRequest<DiagnosisResult>('/api/diagnose', { method: 'POST', body: formData })
+      if (diagnosisRequestRef.current === requestId) setDiagnosis(result)
+    } catch (error) {
+      if (diagnosisRequestRef.current === requestId) setNotice(error instanceof Error ? error.message : 'Could not analyze this photo. Please try again.')
+    } finally { if (diagnosisRequestRef.current === requestId) setAnalyzing(false) }
+  }
   const openCamera = async () => {
     setNotice('')
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -122,6 +163,34 @@ function App() {
       closeCamera()
     }, 'image/jpeg', 0.92)
   }
+  const signOut = async () => {
+    try { await apiRequest<void>('/api/auth/logout', { method: 'POST' }) } catch { /* Clear the local view even if the server is unavailable. */ }
+    scanAgain(); setWeather(null); setPlace(null); setAccount(null); setActiveNav('Overview'); setPageMessage('')
+  }
+  const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setPageMessage('')
+    try {
+      const updated = await apiRequest<Account>('/api/auth/profile', { method: 'PATCH', body: JSON.stringify({ full_name: profileName.trim() }) })
+      setAccount(updated); setProfileName(updated.full_name); setPageMessage('Your name was updated.')
+    } catch (error) { setPageMessage(error instanceof Error ? error.message : 'Could not update your profile.') }
+  }
+  const addPlant = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setPageMessage('')
+    try {
+      const created = await apiRequest<PlantRecord>('/api/plants', { method: 'POST', body: JSON.stringify({ name: plantName.trim(), crop: plantCrop }) })
+      setPlants(current => [created, ...current]); setPlantName(''); setPageMessage('Plant added to your growing space.')
+    } catch (error) { setPageMessage(error instanceof Error ? error.message : 'Could not add the plant.') }
+  }
+  const removePlant = async (plant: PlantRecord) => {
+    setPageMessage('')
+    try {
+      await apiRequest<void>(`/api/plants/${plant.id}`, { method: 'DELETE' })
+      setPlants(current => current.filter(item => item.id !== plant.id)); setPageMessage(`${plant.name} was removed.`)
+    } catch (error) { setPageMessage(error instanceof Error ? error.message : 'Could not remove the plant.') }
+  }
+
+  if (authChecking) return <main className="auth-loading"><span className="brand-icon"><Icon name="leaf" size={21}/></span><p>Preparing your growing space…</p></main>
+  if (!account) return <AuthScreen onAuthenticated={user => { setAccount(user); setActiveNav('Overview') }} />
   const loadWeather = async (latitude: number, longitude: number, selectedPlace: Place) => {
     setWeatherLoading(true); setWeatherError('')
     try {
@@ -172,38 +241,46 @@ function App() {
         {navItems.map(item => <button key={item.label} className={`nav-item ${activeNav === item.label ? 'selected' : ''}`} onClick={() => { setActiveNav(item.label); if (item.label === 'Plant scan') document.getElementById('scan-card')?.scrollIntoView({ behavior: 'smooth' }) }}><Icon name={item.icon}/><span>{item.label}</span>{item.label === 'Plant scan' && <span className="nav-new">NEW</span>}</button>)}
       </nav>
       <div className="sidebar-bottom">
-        <div className="season-card"><div className="season-icon"><Icon name="sun" size={16}/></div><div><strong>Growing season</strong><span>Plan for healthier crops</span></div><Icon name="chevron" size={15}/></div>
+        <button className="season-card" onClick={() => setActiveNav('Plant guide')}><span className="season-icon"><Icon name="sun" size={16}/></span><span className="season-copy"><strong>Growing season</strong><span>Plan for healthier crops</span></span><Icon name="chevron" size={15}/></button>
         <button className={`nav-item ${activeNav === 'Settings' ? 'selected' : ''}`} onClick={() => setActiveNav('Settings')}><Icon name="settings"/><span>Settings</span></button>
         <button className={`nav-item ${activeNav === 'Help & support' ? 'selected' : ''}`} onClick={() => setActiveNav('Help & support')}><Icon name="help"/><span>Help &amp; support</span></button>
-        <div className="profile"><div className="avatar">RK</div><div className="profile-copy"><strong>Ravi Kumar</strong><span>Grower account</span></div><button className="more-button" aria-label="Account menu">···</button></div>
+        <div className="profile"><button className="profile-link" onClick={() => setActiveNav('Settings')}><span className="avatar">{account.full_name.split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase()}</span><span className="profile-copy"><strong>{account.full_name}</strong><span>{account.email}</span></span></button><button className="signout-shortcut" onClick={signOut} aria-label="Sign out" title="Sign out">Exit</button></div>
       </div>
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <strong>{activeNav}</strong></div><div className="top-actions"><span className="today">{today}</span><div className="location-control"><button className="weather-pill" onClick={() => { setLocationOpen(!locationOpen); setWeatherError('') }} aria-expanded={locationOpen}><span className="weather-sun"><Icon name="sun" size={17}/></span><span><b>{weather ? `${Math.round(weather.current.temperature_2m)}°` : 'Weather'}</b> <small>{weather ? weatherDescription(weather.current.weather_code) : 'Set location'}</small></span><span className="weather-divider"/><span className="weather-place">{place?.name || 'Add location'}</span></button>{locationOpen && <div className="location-popover"><div className="popover-title">Local weather <button onClick={() => setLocationOpen(false)} aria-label="Close location panel"><Icon name="close" size={16}/></button></div><p>Choose a place to load its current conditions and 5-day forecast.</p><form onSubmit={searchPlace}><input value={locationQuery} onChange={e => setLocationQuery(e.target.value)} placeholder="Town, city or postal code" aria-label="Search location"/><button className="search-place" type="submit" disabled={weatherLoading}>{weatherLoading ? 'Loading…' : 'Search'}</button></form><button className="use-location" onClick={useDeviceLocation} disabled={weatherLoading}><Icon name="scan" size={15}/> Use my device location</button>{placeMatches.length > 0 && <div className="place-matches">{placeMatches.map((match, index) => <button key={`${match.latitude}-${match.longitude}-${index}`} onClick={() => loadWeather(match.latitude, match.longitude, match)}><strong>{match.name}</strong><span>{[match.admin1, match.country].filter(Boolean).join(', ')}</span><Icon name="chevron" size={14}/></button>)}</div>}{weatherError && <div className="weather-error">{weatherError}</div>}<small>Location is requested only when you choose this option.</small></div>}</div><button className="icon-button notification" aria-label="Notifications"><Icon name="bell" size={19}/><i/></button><div className="top-avatar">RK</div></div></header>
-      <div className="content-wrap">
-        <section className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-line"/> YOUR FIELD COMPANION</div><h1>Good morning, Ravi <span className="wave">✳</span></h1><p className="welcome-sub">A little attention today can mean a healthier harvest tomorrow.</p></div><button className="weather-pill"><span className="weather-sun"><Icon name="sun" size={17}/></span><span><b>28°</b> <small>Partly sunny</small></span><span className="weather-divider"/><span className="weather-place">Nashik, MH</span></button></section>
+      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <strong>{activeNav}</strong></div><div className="top-actions"><span className="today">{today}</span><div className="location-control"><button className="weather-pill" onClick={() => { setLocationOpen(!locationOpen); setWeatherError('') }} aria-expanded={locationOpen}><span className="weather-sun"><Icon name="sun" size={17}/></span><span><b>{weather ? `${Math.round(weather.current.temperature_2m)}°` : 'Weather'}</b> <small>{weather ? weatherDescription(weather.current.weather_code) : 'Set location'}</small></span><span className="weather-divider"/><span className="weather-place">{place?.name || 'Add location'}</span></button>{locationOpen && <div className="location-popover"><div className="popover-title">Local weather <button onClick={() => setLocationOpen(false)} aria-label="Close location panel"><Icon name="close" size={16}/></button></div><p>Choose a place to load its current conditions and 5-day forecast.</p><form onSubmit={searchPlace}><input value={locationQuery} onChange={e => setLocationQuery(e.target.value)} placeholder="Town, city or postal code" aria-label="Search location"/><button className="search-place" type="submit" disabled={weatherLoading}>{weatherLoading ? 'Loading…' : 'Search'}</button></form><button className="use-location" onClick={useDeviceLocation} disabled={weatherLoading}><Icon name="scan" size={15}/> Use my device location</button>{placeMatches.length > 0 && <div className="place-matches">{placeMatches.map((match, index) => <button key={`${match.latitude}-${match.longitude}-${index}`} onClick={() => loadWeather(match.latitude, match.longitude, match)}><strong>{match.name}</strong><span>{[match.admin1, match.country].filter(Boolean).join(', ')}</span><Icon name="chevron" size={14}/></button>)}</div>}{weatherError && <div className="weather-error">{weatherError}</div>}<small>Location is requested only when you choose this option.</small></div>}</div><div className="notification-wrap"><button className="icon-button notification" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen(!notificationsOpen)}><Icon name="bell" size={19}/><i/></button>{notificationsOpen && <div className="notification-popover"><strong>Notifications</strong><p>No new alerts yet. Your plant scan results and reminders will appear here.</p></div>}</div><button className="top-avatar avatar-button" onClick={() => setActiveNav('Settings')} aria-label="Open profile settings">{account.full_name.split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase()}</button></div></header>
+      <div className={`content-wrap ${activeNav === 'Plant scan' ? 'scan-view' : ''} ${!['Overview', 'Plant scan'].includes(activeNav) ? 'page-view-mode' : ''}`}>
+        <section className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-line"/> YOUR FIELD COMPANION</div><h1>Good morning, {account.full_name.split(/\s+/)[0]} <span className="wave">✳</span></h1><p className="welcome-sub">A little attention today can mean a healthier harvest tomorrow.</p></div></section>
+
+        {activeNav === 'My plants' && <section className="nav-page"><div className="nav-page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> YOUR GROWING SPACE</div><h2>My plants</h2><p>Keep a simple list of the crops you’re caring for.</p></div></div>{pageMessage && <div className="page-message">{pageMessage}</div>}<form className="plant-add-form" onSubmit={addPlant}><label>Plant or plot name<input value={plantName} onChange={event => setPlantName(event.target.value)} required minLength={1} maxLength={80} placeholder="e.g. North field"/></label><label>Crop<select value={plantCrop} onChange={event => setPlantCrop(event.target.value)}><option>Tomato</option><option>Wheat</option><option>Cotton</option><option>Rice</option><option>Maize</option><option>Potato</option><option>Other</option></select></label><button type="submit" className="primary-button"><Icon name="plus" size={15}/> Add plant</button></form>{plants.length ? <div className="plant-list">{plants.map(plant => <article className="plant-row" key={plant.id}><span className="plant-row-icon"><Icon name="leaf" size={18}/></span><span className="plant-row-copy"><strong>{plant.name}</strong><small>{plant.crop}</small></span><button className="remove-plant" onClick={() => removePlant(plant)} aria-label={`Remove ${plant.name}`}><Icon name="close" size={16}/></button></article>)}</div> : <div className="page-empty"><span className="page-empty-icon"><Icon name="leaf" size={24}/></span><h3>Your growing space starts here</h3><p>Add a crop above to keep your plant notes together. You can connect scans to a saved crop later.</p></div>}</section>}
+
+        {activeNav === 'Plant guide' && <section className="nav-page"><div className="nav-page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> FIELD NOTES</div><h2>Plant guide</h2><p>Simple checks to help you understand what your plants may need.</p></div></div><div className="guide-grid"><article className="guide-card"><span className="guide-number">01 · PHOTO CHECK</span><h3>Take a useful leaf photo</h3><p>Use daylight when possible. Keep the leaf in focus and include the whole leaf plus a close view of any spots.</p><ul><li>Choose a leaf showing the change</li><li>Avoid strong shadows and glare</li><li>Include more than one affected leaf if you can</li></ul></article><article className="guide-card"><span className="guide-number">02 · OBSERVE</span><h3>Notice how it is changing</h3><p>Write down when you first saw the change and whether it is spreading to nearby plants.</p><ul><li>Check both sides of a leaf</li><li>Look at new and older growth</li><li>Note recent rain, heat, or watering</li></ul></article><article className="guide-card guide-card-warm"><span className="guide-number">03 · TREAT CAREFULLY</span><h3>Confirm before treatment</h3><p>Leaf symptoms can have several causes. Ask a local agriculture worker before using a pesticide.</p><ul><li>Follow the product label and local rules</li><li>Use the stated protective equipment</li><li>Keep people and animals away as directed</li></ul></article></div><div className="guide-note"><Icon name="shield" size={17}/><span>This guide is general information and cannot confirm a diagnosis. Follow local agricultural advice for your crop.</span></div></section>}
+
+        {activeNav === 'Settings' && <section className="nav-page"><div className="nav-page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> YOUR ACCOUNT</div><h2>Settings</h2><p>Manage the basic details on your Leafline account.</p></div></div>{pageMessage && <div className="page-message">{pageMessage}</div>}<form className="settings-form" onSubmit={saveProfile}><label>Display name<input value={profileName} onChange={event => setProfileName(event.target.value)} required minLength={2} maxLength={80}/></label><label>Email address<input value={account.email} disabled/><small>Email changes aren’t available yet.</small></label><button className="primary-button" type="submit">Save changes <Icon name="arrow" size={15}/></button></form><div className="settings-session"><div><strong>Signed in</strong><span>{account.email}</span></div><button className="signout-button" onClick={signOut}>Sign out</button></div></section>}
+
+        {activeNav === 'Help & support' && <section className="nav-page"><div className="nav-page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> WE’RE HERE TO HELP</div><h2>Help &amp; support</h2><p>Quick answers for using your plant health companion.</p></div></div><div className="help-list"><article><span>01</span><div><h3>How do I take a plant photo?</h3><p>Choose Upload photo or Use camera. Keep the leaf close, well lit, and in focus. The model checks for 15 PlantVillage classes. Results can be wrong, so confirm symptoms before treatment.</p></div></article><article><span>02</span><div><h3>Why does the app ask for my location?</h3><p>Only when you choose device location. It uses coordinates to show local weather. You can search for a town instead.</p></div></article><article><span>03</span><div><h3>Can I use a treatment suggested by a scan?</h3><p>Confirm the plant problem with a local agriculture expert first. Always follow local product labels and safety instructions.</p></div></article></div><div className="support-card"><Icon name="help" size={18}/><div><strong>Need help with your account?</strong><span>Use Settings to update your display name, or sign out from there.</span></div><button onClick={() => setActiveNav('Settings')}>Open settings <Icon name="arrow" size={14}/></button></div></section>}
 
         <section className="scan-card" id="scan-card">
           <div className="scan-copy"><div className="scan-badge"><Icon name="spark" size={14}/> SMART PLANT CHECK</div><h2>Let’s check on<br/>your <em>plant.</em></h2><p>Take a close-up photo of a leaf. We’ll help you understand what might be happening and what to do next.</p><div className="scan-trust"><span className="trust-icon"><Icon name="shield" size={15}/></span> A helpful guide, grown for your farm</div></div>
           <div className={`upload-panel ${dragging ? 'dragging' : ''} ${image ? 'has-image' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
-            {image ? <><div className="preview-wrap"><img src={image} alt="Selected plant leaf"/><button className="remove-image" onClick={scanAgain} aria-label="Remove image"><Icon name="close" size={16}/></button><div className="preview-label"><span className="preview-dot"/> Photo ready</div></div><div className="selected-file"><span className="file-thumb"><Icon name="leaf" size={17}/></span><span className="file-info"><strong>{fileName}</strong><small>Ready for a plant check</small></span><button className="change-link" onClick={() => fileRef.current?.click()}>Change</button></div><button className="analyze-button" onClick={() => { setAnalyzed(true); setNotice('') }}><Icon name="spark" size={17}/>{analyzed ? 'Refresh demo result' : 'Check this plant'}<Icon name="arrow" size={17}/></button></> : <><div className="upload-icon"><Icon name="upload" size={21}/></div><strong className="upload-title">Add a photo of your plant</strong><span className="upload-hint">Choose a clear photo of the affected leaf</span><div className="upload-actions"><button className="primary-button" onClick={() => fileRef.current?.click()}><Icon name="upload" size={16}/> Upload photo</button><button className="secondary-button" onClick={openCamera}><Icon name="camera" size={17}/> Use camera</button></div><span className="file-hint">JPG or PNG · Up to 10 MB</span><div className="drop-hint">or drop an image here</div></>}
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFileChange}/>
+            {image ? <><div className="preview-wrap"><img src={image} alt="Selected plant leaf"/><button className="remove-image" onClick={scanAgain} aria-label="Remove image"><Icon name="close" size={16}/></button><div className="preview-label"><span className="preview-dot"/> Photo ready</div></div><div className="selected-file"><span className="file-thumb"><Icon name="leaf" size={17}/></span><span className="file-info"><strong>{fileName}</strong><small>Ready for a plant check</small></span><button className="change-link" onClick={() => fileRef.current?.click()}>Change</button></div><button className="analyze-button" onClick={analyzeImage} disabled={analyzing}><Icon name="spark" size={17}/>{analyzing ? 'Analyzing photo?' : diagnosis ? 'Analyze again' : 'Check this plant'}<Icon name="arrow" size={17}/></button></> : <><div className="upload-icon"><Icon name="upload" size={21}/></div><strong className="upload-title">Add a photo of your plant</strong><span className="upload-hint">Choose a clear photo of the affected leaf</span><div className="upload-actions"><button className="primary-button" onClick={() => fileRef.current?.click()}><Icon name="upload" size={16}/> Upload photo</button><button className="secondary-button" onClick={openCamera}><Icon name="camera" size={17}/> Use camera</button></div><span className="file-hint">JPG or PNG · Up to 10 MB</span><div className="drop-hint">or drop an image here</div></>}
+            <input ref={fileRef} type="file" accept="image/jpeg,image/png" hidden onChange={onFileChange}/>
           </div>
           <div className="scan-decor decor-one"/><div className="scan-decor decor-two"/>
         </section>
         {notice && <div className="inline-notice"><Icon name="alert" size={16}/>{notice}</div>}
 
-        {analyzed && <section className="result-card"><div className="result-heading"><div><div className="result-kicker"><span className="demo-dot"/> SAMPLE RESULT · DEMO ONLY</div><h2>Possible early blight</h2><p>Tomato leaf · Based on the photo you selected</p></div><div className="confidence"><span>DEMO MATCH</span><strong>87%</strong></div></div><div className="result-body"><div className="result-image"><img src={image || ''} alt="Uploaded leaf"/><span><Icon name="clock" size={13}/> Just now</span></div><div className="result-details"><div className="result-note"><span className="note-icon"><Icon name="alert" size={17}/></span><p>This is a sample screen only. A real diagnosis will come from your trained model and can be wrong. Compare symptoms with a local agriculture expert before treating your crop.</p></div><h3>What you can do now</h3><div className="steps"><div className="step"><span className="step-number">01</span><p><strong>Check nearby leaves</strong><span>Look for similar spots, especially on older leaves.</span></p></div><div className="step"><span className="step-number">02</span><p><strong>Keep leaves dry</strong><span>Water near the soil and give plants enough airflow.</span></p></div><div className="step"><span className="step-number">03</span><p><strong>Ask before applying treatment</strong><span>Confirm the cause with a local extension worker. Follow local product labels if treatment is advised.</span></p></div></div><button className="text-action" onClick={() => setActiveNav('Plant guide')}>Explore the plant guide <Icon name="arrow" size={15}/></button></div></div></section>}
+        {diagnosis && <section className={`result-card ${diagnosis.healthy ? 'is-healthy' : 'has-disease'}`}><div className="result-heading"><div><div className="result-kicker"><span className="demo-dot"/>{diagnosis.uncertain ? 'LOW MODEL SCORE - REVIEW NEEDED' : 'MODEL SUGGESTION'}</div><h2>{diagnosis.healthy ? `${diagnosis.crop} appears healthy` : diagnosis.condition}</h2><p>{diagnosis.crop} - Model result for this photo</p></div><div className="confidence"><span>MODEL SCORE</span><strong>{Math.round(diagnosis.score * 100)}%</strong></div></div><div className="result-body"><div className="result-image"><img src={image || ''} alt="Uploaded plant photo"/><span><Icon name="clock" size={13}/> Just now</span></div><div className="result-details"><div className="result-note"><span className="note-icon"><Icon name="alert" size={17}/></span><p>{diagnosis.disclaimer}</p></div>{diagnosis.top_predictions.length > 1 && <div className="top-predictions"><strong>Other model matches</strong><div>{diagnosis.top_predictions.slice(1).map(item => <span key={item.label}>{item.condition} - {Math.round(item.score * 100)}%</span>)}</div></div>}<h3>Precautions</h3><div className="steps">{diagnosis.precautions.map((precaution, index) => <div className="step" key={`${index}-${precaution}`}><span className="step-number">{String(index + 1).padStart(2, '0')}</span><p><span>{precaution}</span></p></div>)}</div><button className="text-action" onClick={() => setActiveNav('Plant guide')}>Open the plant guide <Icon name="arrow" size={15}/></button></div></div></section>}
 
         <section className="section-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> YOUR GROWING SPACE</div><h2>A better day for your plants</h2></div><button className="view-all" onClick={() => setActiveNav('My plants')}>View all <Icon name="arrow" size={15}/></button></section>
-        <section className="overview-grid"><article className="stat-card plants-card"><div className="card-top"><div className="stat-icon green"><Icon name="leaf" size={19}/></div><span className="card-label">MY PLANTS</span><button className="mini-menu" aria-label="Plant options">···</button></div><div className="stat-number">04 <span>plants saved</span></div><div className="plant-chip-row"><span className="plant-chip tomato"><i/>Tomato</span><span className="plant-chip wheat"><i/>Wheat</span><span className="plant-chip cotton"><i/>Cotton</span><span className="plant-chip more">+1</span></div><div className="card-foot"><span>Keep your crop notes in one place</span><Icon name="arrow" size={15}/></div></article>
+        <section className="overview-grid"><article className="stat-card plants-card"><div className="card-top"><div className="stat-icon green"><Icon name="leaf" size={19}/></div><span className="card-label">MY PLANTS</span><button className="mini-menu" onClick={() => setActiveNav('My plants')} aria-label="Open my plants">···</button></div><div className="stat-number">{plants.length.toString().padStart(2, '0')} <span>plants saved</span></div><div className="plant-chip-row">{plants.slice(0, 3).map(plant => <span className="plant-chip" key={plant.id}><i/>{plant.crop}</span>)}{plants.length === 0 && <span className="plants-empty-chip">No plants added yet</span>}{plants.length > 3 && <span className="plant-chip more">+{plants.length - 3}</span>}</div><div className="card-foot"><button className="card-link" onClick={() => setActiveNav('My plants')}>Manage your growing space</button><Icon name="arrow" size={15}/></div></article>
           <article className="stat-card weather-card"><div className="card-top"><div className="stat-icon yellow"><Icon name="sun" size={19}/></div><span className="card-label">{weather ? 'LOCAL CONDITIONS' : 'WEATHER FORECAST'}</span><button className="refresh-weather" onClick={() => setLocationOpen(true)}>{place ? 'Change' : 'Set location'}</button></div>{weather ? <><div className="condition-main"><strong>{weatherDescription(weather.current.weather_code)} in {place?.name}</strong><span>Current conditions · weather data by Open-Meteo</span></div><div className="weather-stats"><div><Icon name="sun" size={16}/><span><b>{Math.round(weather.current.temperature_2m)}°C</b><small>Temperature</small></span></div><div><Icon name="droplet" size={16}/><span><b>{weather.current.relative_humidity_2m}%</b><small>Humidity</small></span></div><div><Icon name="wind" size={16}/><span><b>{Math.round(weather.current.wind_speed_10m)} km/h</b><small>Wind</small></span></div></div></> : <><div className="condition-main"><strong>{weatherLoading ? 'Loading local forecast…' : 'See weather near your field'}</strong><span>Choose a town or share your device location</span></div><button className="weather-cta" onClick={() => setLocationOpen(true)}>Add a location <Icon name="arrow" size={14}/></button></>}</article>
           <article className="forecast-card">{weather ? <><div className="forecast-head"><div><div className="tip-top"><span className="tip-sun"><Icon name="sun" size={16}/></span><span>5-DAY FORECAST</span></div><h3>{place?.name} outlook</h3></div><button onClick={() => setLocationOpen(true)}>Change location</button></div><div className="forecast-days">{weather.daily.time.map((date, index) => <div className="forecast-day" key={date}><span>{dayLabel(date, index)}</span><strong>{weatherDescription(weather.daily.weather_code[index])}</strong><b>{Math.round(weather.daily.temperature_2m_max[index])}° <i>{Math.round(weather.daily.temperature_2m_min[index])}°</i></b><small><Icon name="droplet" size={12}/>{weather.daily.precipitation_probability_max[index]}% · {weather.daily.precipitation_sum[index]} mm</small></div>)}</div><div className="forecast-source">Forecast from <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>. Weather helps with planning; it does not diagnose plant disease.</div></> : <><div className="forecast-head"><div><div className="tip-top"><span className="tip-sun"><Icon name="spark" size={16}/></span><span>PLANT HEALTH OUTLOOK</span></div><h3>Spot conditions to watch</h3></div></div><p className="risk-placeholder">Once your location and crop are selected, this area can combine local weather with crop-specific guidance. Weather by itself can’t confirm or predict a disease.</p><button className="weather-cta" onClick={() => setLocationOpen(true)}>Set location to start <Icon name="arrow" size={14}/></button></>}</article></section>
         <footer className="footer"><span>Made for the people who grow our food <span className="footer-heart">♥</span></span><span>Leafline <span className="footer-sep">·</span> Your field companion</span></footer>
       </div>
     </main>
-    {cameraOpen && <div className="camera-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) closeCamera() }}><section className="camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title"><div className="camera-dialog-head"><div><span className="camera-eyebrow">PLANT PHOTO</span><h2 id="camera-title">Frame a leaf</h2></div><button className="camera-close" onClick={closeCamera} aria-label="Close camera"><Icon name="close" size={19}/></button></div><div className="camera-view"><video ref={videoRef} autoPlay playsInline muted/><div className="camera-guide"/><span className="camera-tip">Move close and keep the leaf in focus</span></div><div className="camera-dialog-actions"><button className="camera-cancel" onClick={closeCamera}>Cancel</button><button className="camera-capture" onClick={capturePhoto}><span/><b>Take photo</b></button></div><p className="camera-privacy">Your photo stays in this browser until you choose to analyze it.</p></section></div>}
+    {cameraOpen && <div className="camera-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) closeCamera() }}><section className="camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title"><div className="camera-dialog-head"><div><span className="camera-eyebrow">PLANT PHOTO</span><h2 id="camera-title">Frame a leaf</h2></div><button className="camera-close" onClick={closeCamera} aria-label="Close camera"><Icon name="close" size={19}/></button></div><div className="camera-view"><video ref={videoRef} autoPlay playsInline muted/><div className="camera-guide"/><span className="camera-tip">Move close and keep the leaf in focus</span></div><div className="camera-dialog-actions"><button className="camera-cancel" onClick={closeCamera}>Cancel</button><button className="camera-capture" onClick={capturePhoto}><span/><b>Take photo</b></button></div><p className="camera-privacy">When you analyze it, the photo is sent to Leafline's backend and is not stored by this endpoint.</p></section></div>}
   </div>
 }
 
