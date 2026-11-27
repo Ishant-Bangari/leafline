@@ -178,32 +178,12 @@ class AdvisorConversationTurn(BaseModel):
     answer: str = Field(min_length=1, max_length=4000)
 
 
-class AdvisorPredictionContext(BaseModel):
-    label: str = Field(max_length=180)
-    condition: str = Field(max_length=180)
-    score: float = Field(ge=0, le=1)
-
-
-class AdvisorDiagnosisContext(BaseModel):
-    crop: str = Field(max_length=60)
-    condition: str = Field(max_length=180)
-    label: str = Field(max_length=180)
-    score: float = Field(ge=0, le=1)
-    healthy: bool
-    uncertain: bool
-    top_predictions: list[AdvisorPredictionContext] = Field(default_factory=list, max_length=5)
-    precautions: list[str] = Field(default_factory=list, max_length=8)
-    disclaimer: str = Field(max_length=500)
-
-
 class AdvisorChatInput(BaseModel):
     message: str = Field(min_length=2, max_length=1200)
     language: str = Field(default='en', pattern='^(en|hi)$')
     crop: str = Field(default='', max_length=60)
     weather: WeatherContext = Field(default_factory=WeatherContext)
     context: list[AdvisorConversationTurn] = Field(default_factory=list, max_length=6)
-    case_diagnosis: AdvisorDiagnosisContext | None = None
-
 
 
 class AdvisorSource(BaseModel):
@@ -646,26 +626,22 @@ class GeminiAdvisorProvider(RulesBasedAdvisorProvider):
             'For crop-specific disease, pesticide, herbicide, or fertilizer product choices and application amounts, '
             'do not guess or prescribe. Explain what details need confirmation, give low-risk observation or prevention '
             'steps, and direct the farmer to the local KVK/agriculture officer and the product label. '
-            'When model scan results are supplied, you have not seen the plant photo and must not imply that you have. '
-            'Treat model labels, scores, other matches, and precautions as unverified clues, not a confirmed diagnosis. '
-            'Explain relevant possible causes as possibilities, describe symptoms the farmer can check in the field, '
-            'and give safe, practical next steps. Do not recommend a specific medicine or chemical. '
-            'For scan handoffs, the scan label and score are already visible to the farmer. Do not repeat the label, '
-            'score, or list of model matches at the start. Answer the question directly, mention uncertainty once, '
-            'and avoid phrases such as "the model says" unless needed to explain uncertainty. '
             'Do not claim weather predicts a disease outbreak. Keep the answer useful and concise. '
-            'Ask at most one brief follow-up question when important farm details are missing.'
+            'Ask one specific follow-up question when important farm details are missing.'
         )
         farm_context = {
             'saved_farm_profile': profile.model_dump(),
             'crop_for_this_question': data.crop,
             'weather_from_the_app': data.weather.model_dump(),
-            'plant_scan_model_suggestion': data.case_diagnosis.model_dump() if data.case_diagnosis else None,
             'official_reference_links': [source.model_dump() for source in base_reply.sources],
             'reference_link_note': 'These are links only. Their contents have not been fetched for this response.',
         }
+        conversation = []
+        for turn in data.context[-6:]:
+            conversation.extend([f"Farmer: {turn.question}", f"Leafline: {turn.answer}"])
         prompt = (
             'Farm context (JSON data): ' + json.dumps(farm_context, ensure_ascii=False) + '\n\n'
+            + ('Recent conversation:\n' + '\n'.join(conversation) + '\n\n' if conversation else '')
             + 'Farmer\'s latest question: ' + data.message
         )
         try:
@@ -681,17 +657,12 @@ class GeminiAdvisorProvider(RulesBasedAdvisorProvider):
             config = types.GenerateContentConfig(
                 system_instruction=system_instruction,
                 temperature=0.35,
-                max_output_tokens=500,
-                thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+                max_output_tokens=900,
             )
-            options = types.HttpOptions(
-                api_version='v1beta',
-                timeout=45_000,
-                retry_options=types.HttpRetryOptions(attempts=1),
-            )
+            options = types.HttpOptions(api_version='v1beta')
             with genai.Client(api_key=api_key, http_options=options) as client:
                 chat = client.chats.create(
-                    model=os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+                    model=os.getenv('GEMINI_MODEL', 'gemini-flash-latest'),
                     config=config,
                     history=history,
                 )
@@ -719,10 +690,10 @@ class GeminiAdvisorProvider(RulesBasedAdvisorProvider):
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail='Gemini is temporarily unavailable or overloaded. Please wait briefly and try again.',
                 ) from error
-            if isinstance(error, TimeoutError) or type(error).__name__ == 'APITimeoutError':
+            if isinstance(error, TimeoutError):
                 raise HTTPException(
                     status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-                    detail='Gemini did not reply within 45 seconds. Please try once more in a moment.',
+                    detail='Gemini did not respond in time. This may be a temporary network or service delay; please try again shortly.',
                 ) from error
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
