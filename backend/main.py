@@ -178,12 +178,31 @@ class AdvisorConversationTurn(BaseModel):
     answer: str = Field(min_length=1, max_length=4000)
 
 
+class AdvisorPredictionContext(BaseModel):
+    label: str = Field(max_length=180)
+    condition: str = Field(max_length=180)
+    score: float = Field(ge=0, le=1)
+
+
+class AdvisorDiagnosisContext(BaseModel):
+    crop: str = Field(max_length=60)
+    condition: str = Field(max_length=180)
+    label: str = Field(max_length=180)
+    score: float = Field(ge=0, le=1)
+    healthy: bool
+    uncertain: bool
+    top_predictions: list[AdvisorPredictionContext] = Field(default_factory=list, max_length=5)
+    precautions: list[str] = Field(default_factory=list, max_length=8)
+    disclaimer: str = Field(max_length=500)
+
+
 class AdvisorChatInput(BaseModel):
     message: str = Field(min_length=2, max_length=1200)
     language: str = Field(default='en', pattern='^(en|hi)$')
     crop: str = Field(default='', max_length=60)
     weather: WeatherContext = Field(default_factory=WeatherContext)
     context: list[AdvisorConversationTurn] = Field(default_factory=list, max_length=6)
+    case_diagnosis: AdvisorDiagnosisContext | None = None
 
 
 class AdvisorSource(BaseModel):
@@ -626,6 +645,10 @@ class GeminiAdvisorProvider(RulesBasedAdvisorProvider):
             'For crop-specific disease, pesticide, herbicide, or fertilizer product choices and application amounts, '
             'do not guess or prescribe. Explain what details need confirmation, give low-risk observation or prevention '
             'steps, and direct the farmer to the local KVK/agriculture officer and the product label. '
+            'When plant scan results are supplied, you have not seen the photo and must not imply that you have. '
+            'Treat the predicted class, scores, alternatives, and precautions as clues, not a confirmed diagnosis. '
+            'Explain the likely condition and possible causes, symptoms the farmer can check in the field, and safe next steps. '
+            'The scan summary is already shown in the interface: avoid repeating its score or starting with "the model says". '
             'Do not claim weather predicts a disease outbreak. Keep the answer useful and concise. '
             'Ask one specific follow-up question when important farm details are missing.'
         )
@@ -633,6 +656,7 @@ class GeminiAdvisorProvider(RulesBasedAdvisorProvider):
             'saved_farm_profile': profile.model_dump(),
             'crop_for_this_question': data.crop,
             'weather_from_the_app': data.weather.model_dump(),
+            'plant_scan_results': data.case_diagnosis.model_dump() if data.case_diagnosis else None,
             'official_reference_links': [source.model_dump() for source in base_reply.sources],
             'reference_link_note': 'These are links only. Their contents have not been fetched for this response.',
         }
