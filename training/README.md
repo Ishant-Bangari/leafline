@@ -1,36 +1,49 @@
 # Plant disease model training
 
-The inspected PlantVillage extraction contains 20,638 usable images across 15 tomato, potato, and bell pepper classes. The outer folder has a duplicate `PlantVillage` subfolder; both training options below detect and use the inner copy to avoid counting the images twice.
+This folder contains the image-classification training code, a model-comparison notebook, and saved model artifacts. The dataset is an external PlantVillage image folder with one subfolder per class; it is not bundled with the app.
 
-## Local training on Windows
+The inspected dataset has 20,638 usable images across 15 classes for tomato, potato, and bell pepper. Both training workflows detect a duplicate nested `PlantVillage` directory if the supplied folder has one.
 
-The local runner trains MobileNetV2 by default, using ImageNet transfer learning, class weighting, a stratified train/validation/test split, and a smaller 160 px input to keep CPU training manageable.
+## Model used by the app
 
-The project environment used Python 3.13, TensorFlow 2.21, pandas, and scikit-learn. To run it again from the project root:
+The backend's default model directory is `training/results`. It loads:
+
+- `best_plant_disease_model.keras` — trained model weights and network structure
+- `labels.json` — class order and image input details required to interpret outputs
+- `metrics.json` — the saved held-out test metrics
+
+The current default app artifact is the locally trained MobileNetV2 model. Its saved held-out results are **89.18% accuracy** and **88.26% macro-F1** on 3,096 PlantVillage test images. These numbers do not measure accuracy on independent field photos.
+
+The backend lazily loads this model on the first diagnosis request and caches it for later requests. `PLANT_MODEL_DIR` can point to another directory, but it must contain the two expected filenames above. The notebook comparison outputs use a different selected-model filename and do not automatically replace the app's model.
+
+## Train locally
+
+The local runner is `train_local.py`. It uses TensorFlow/Keras, MobileNetV2 by default, ImageNet transfer learning, data augmentation, class weights, and stratified train/validation/test splits. It resizes input photos to 160 × 160 pixels. Training first learns a new classification head, then fine-tunes part of the pretrained network.
+
+From the project root in PowerShell, provide the location of your PlantVillage folder explicitly:
 
 ```powershell
-.\.venv-training\Scripts\python.exe training\train_local.py
+.\.venv-training\Scripts\python.exe training\train_local.py --dataset "D:\datasets\PlantVillage"
 ```
 
-To use another dataset folder or EfficientNetB0:
+The path can be the outer folder or the inner folder containing the 15 class folders. To choose another architecture or output folder:
 
 ```powershell
-.\.venv-training\Scripts\python.exe training\train_local.py --dataset "D:\PlantVillage" --architecture EfficientNetB0
+.\.venv-training\Scripts\python.exe training\train_local.py --dataset "D:\datasets\PlantVillage" --architecture EfficientNetB0 --output training\my-results
 ```
 
-The current local Windows setup uses CPU only. A complete run can take a while; TensorFlow does not support GPU training on native Windows in current releases. A compatible GPU setup uses WSL2, or the Colab notebook below.
+Supported architecture values are `MobileNetV2` and `EfficientNetB0`. Training can take a while, especially on CPU. The default output is `training/results`; it writes the inference model, labels, metrics, and best validation checkpoint there. To refresh the model used by the app, use the default output location and preserve the expected model and labels filenames.
 
-The completed MobileNetV2 run is in `results/`:
+## Compare models with the notebook
 
-- `best_plant_disease_model.keras` — selected checkpoint for inference
-- `labels.json` — ordered class names and input details
-- `metrics.json` — held-out test score and per-class report
-- `best_checkpoint.keras` — checkpoint with the best validation loss
+`plant_disease_model_comparison.ipynb` trains EfficientNetB0 and MobileNetV2, compares them using validation macro-F1, then evaluates the selected candidate on the held-out test split. Set `DATASET_ROOT` in the notebook setup cell to the dataset location available in the notebook environment. Set or mount the output location as needed for that environment.
 
-## Colab comparison
+The checked-in notebook run selected EfficientNetB0, with **94.93% test accuracy** and **94.56% test macro-F1**. It saves candidate models and metrics under `training/model-comparison-output`. That directory is kept separate from `training/results`, which the backend uses by default. Treat the notebook result as a comparison experiment until its artifact is deliberately prepared for the backend's expected filenames and evaluated for the intended use.
 
-Open `plant_disease_model_comparison.ipynb` in Google Colab to compare ImageNet-pretrained EfficientNetB0 and MobileNetV2. Select a GPU runtime, upload the outer dataset folder to Drive, set `DATASET_ROOT` to it, and run the notebook from top to bottom. It saves the candidates and selected model to `leafline-training` in Drive.
+## Understanding the metrics and limits
 
-## Evaluation limits
+- **Accuracy** is the fraction of held-out images whose top prediction matched the known class.
+- **Macro-F1** computes an F1 score per class and averages those scores, giving each class equal weight.
+- A held-out PlantVillage score is not proof of performance on real farm photos, unfamiliar backgrounds, different cameras, or diseases outside these 15 classes.
 
-The test score measures performance on held-out PlantVillage images. Those images do not establish accuracy on field photos or diagnoses outside the 15 included classes. Before using predictions to guide farmers, evaluate the model on separate, correctly labeled field photos and review any treatment advice with a qualified agricultural source.
+Before using model predictions to guide field decisions, evaluate it on separate, expert-checked field photos. Treat a prediction as an initial clue, and confirm diagnoses and treatment decisions with a qualified local agricultural source.
