@@ -85,6 +85,7 @@ function App() {
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
   const diagnosisRequestRef = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
+  const cameraFileRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const locationControlRef = useRef<HTMLDivElement>(null)
   const today = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
@@ -145,6 +146,7 @@ function App() {
     if (image) URL.revokeObjectURL(image)
     setImage(URL.createObjectURL(file)); setImageFile(file); setFileName(file.name); setDiagnosis(null); setNotice('')
     if (fileRef.current) fileRef.current.value = ''
+    if (cameraFileRef.current) cameraFileRef.current.value = ''
   }
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => acceptFile(event.target.files?.[0])
   const onDrop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); acceptFile(event.dataTransfer.files[0]) }
@@ -170,7 +172,9 @@ function App() {
   const openCamera = async () => {
     setNotice('')
     if (!navigator.mediaDevices?.getUserMedia) {
-      setNotice('Live camera is not available in this browser. Try localhost or HTTPS, or choose Upload photo instead.')
+      // getUserMedia requires HTTPS on phones. The file capture input lets mobile
+      // browsers launch the native camera even when this page is served over HTTP.
+      cameraFileRef.current?.click()
       return
     }
     try {
@@ -315,6 +319,7 @@ function App() {
           <div className={`upload-panel ${dragging ? 'dragging' : ''} ${image ? 'has-image' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
             {image ? <><div className="preview-wrap"><img src={image} alt="Selected plant leaf"/><button className="remove-image" onClick={scanAgain} aria-label="Remove image"><Icon name="close" size={16}/></button><div className="preview-label"><span className="preview-dot"/> Photo ready</div></div><div className="selected-file"><span className="file-thumb"><Icon name="leaf" size={17}/></span><span className="file-info"><strong>{fileName}</strong><small>Ready for a plant check</small></span><button className="change-link" onClick={() => fileRef.current?.click()}>Change</button></div><button className="analyze-button" onClick={analyzeImage} disabled={analyzing}><Icon name="spark" size={17}/>{analyzing ? 'Analyzing photo?' : diagnosis ? 'Analyze again' : 'Check this plant'}<Icon name="arrow" size={17}/></button></> : <><div className="upload-icon"><Icon name="upload" size={21}/></div><strong className="upload-title">Add a photo of your plant</strong><span className="upload-hint">Choose a clear photo of the affected leaf</span><div className="upload-actions"><button className="primary-button" onClick={() => fileRef.current?.click()}><Icon name="upload" size={16}/> Upload photo</button><button className="secondary-button" onClick={openCamera}><Icon name="camera" size={17}/> Use camera</button></div><span className="file-hint">JPG or PNG · Up to 10 MB</span><div className="drop-hint">or drop an image here</div></>}
             <input ref={fileRef} type="file" accept="image/jpeg,image/png" hidden onChange={onFileChange}/>
+            <input ref={cameraFileRef} type="file" accept="image/jpeg,image/png" capture="environment" hidden onChange={onFileChange}/>
           </div>
           <div className="scan-decor decor-one"/><div className="scan-decor decor-two"/>
         </section>
