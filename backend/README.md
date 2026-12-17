@@ -1,27 +1,25 @@
 # Leafline API
 
-FastAPI backend for account, plant-list, and plant-photo diagnosis features. The diagnosis route loads the trained 15-class model from `training/results` on its first request.
+The FastAPI backend handles account sessions, saved plants and farm profiles, plant-photo inference, and adviser requests. It uses SQLAlchemy for database access and TensorFlow/Keras for image inference.
 
-## Run locally (PowerShell)
+## Local setup (PowerShell)
 
-From the project root, use the Python 3.13 environment that has TensorFlow installed:
+Run these commands from the project root. The repository's `.venv-training` environment is used here because it includes TensorFlow.
 
 ```powershell
 .\.venv-training\Scripts\python.exe -m pip install -r backend\requirements.txt
 Copy-Item backend\.env.example backend\.env
 ```
 
-Replace `SECRET_KEY` in `.env` with a random value from:
+Set `SECRET_KEY` in `backend\.env` to a private random value. For example:
 
 ```powershell
 .\.venv-training\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Generative chat uses Google's `google-genai` Python SDK by default. Create an API key in [Google AI Studio](https://aistudio.google.com/apikey), put it in `GEMINI_API_KEY` in `backend\.env`, and keep it out of the frontend and chat. The default model is `gemini-flash-latest`; the backend uses the `v1beta` API because this alias is available there. The backend creates a chat for each request and sends up to six recent turns from the browser as context; it does not save chat history in the app database. Free-tier limits and data terms apply, so avoid real farmer or personal data while testing. With no Gemini key, the app uses limited rules-based replies. Set `ADVISOR_PROVIDER=huggingface` to use the optional Hugging Face adapter instead.
+Keep `.env` files and provider keys private. `backend/.env.example` lists the supported settings. In development, the app can generate a temporary signing key if `SECRET_KEY` is empty; production requires an explicitly configured key.
 
-The adviser sends the current question, farm profile, available forecast, and up to six previous exchanges held in the browser session. It does not save chat history to the database. It links to official reference pages but does not fetch their contents yet, so the model is instructed not to claim that a link supports a specific statement.
-
-Then start the API:
+Start the API from the project root:
 
 ```powershell
 Push-Location backend
@@ -29,22 +27,49 @@ Push-Location backend
 Pop-Location
 ```
 
-It listens on `http://127.0.0.1:8000`. Start the frontend separately with `npm run dev` from `frontend`. Vite forwards local `/api` requests to this service. SQLite creates `plantcare.db` in the backend working folder. The first diagnosis request loads TensorFlow and the model, so it can take longer than later requests.
+The API listens at `http://127.0.0.1:8000`. FastAPI's interactive API page is available at `http://127.0.0.1:8000/docs` while the server is running. Start the frontend separately; Vite proxies `/api` requests to this server.
 
-## Database
+## Adviser providers
 
-`DATABASE_URL` defaults to SQLite locally. SQLAlchemy also supports a MySQL URL such as `mysql+pymysql://user:password@host/database`; configure it through the environment for a hosted deployment. Changing the URL does not move existing SQLite data automatically.
+`ADVISOR_PROVIDER` selects the chat implementation:
 
-## Auth endpoints
+- `gemini` (default): uses Google's `google-genai` SDK and `GEMINI_API_KEY` when a key is configured. `GEMINI_MODEL` selects the model; the example defaults to `gemini-flash-latest`. With no key, it uses the built-in rules-based provider.
+- `huggingface`: uses the Hugging Face chat-completions endpoint and `HF_TOKEN`. `HF_CHAT_MODEL` and `HF_CHAT_URL` can be configured. With no token, it uses the rules-based provider.
+- Any other value, including `rules`, selects rules-based replies directly.
 
-- `POST /api/auth/register`
-- `POST /api/auth/login`
-- `GET /api/auth/me`
-- `POST /api/auth/logout`
-- `PATCH /api/auth/profile`
-- `GET /api/plants`, `POST /api/plants`, `DELETE /api/plants/{plant_id}`
-- `POST /api/diagnose` — authenticated JPG/PNG upload, maximum 10 MB
+Gemini and Hugging Face are external services. When selected and configured, the backend sends the question and relevant text context to that provider. Use provider accounts and data according to their current terms. Never put provider credentials in frontend code.
 
-Passwords are hashed with Argon2. The browser session is an HTTP-only cookie. Before opening account creation to the public, add rate limiting, email verification, password recovery, database migrations, backups, and deployment-specific cookie/CORS settings.
+The adviser may receive the farm profile, selected crop, weather details, up to six recent conversation turns, and (when asking about a scan) a structured text summary of the model result. It does not receive the uploaded image. Chat turns are held in browser memory and sent as context; the app does not persist chat history in SQLite. The adviser links to official agricultural pages, but does not fetch their contents for a response.
 
-The model can be deployed in a separate mounted folder by setting `PLANT_MODEL_DIR` to the folder containing `best_plant_disease_model.keras` and `labels.json`. Keep those two files together. The endpoint does not save uploaded photos or suggest chemical treatments.
+## Image diagnosis
+
+`POST /api/diagnose` requires a signed-in user and accepts one JPG or PNG image up to 10 MB. The endpoint validates the upload, passes its bytes to `backend/inference.py`, and returns the top three class matches, score, precautions, and uncertainty information. It does not save the photo.
+
+By default, inference loads `training/results/best_plant_disease_model.keras` and the matching `training/results/labels.json`. The model is loaded lazily and cached in the backend process, so its first diagnosis request can take longer. To load a deployment copy instead, set `PLANT_MODEL_DIR` to a directory containing those two expected filenames. See [training documentation](../training/README.md) for the training artifacts and their limits.
+
+## Database and sessions
+
+`DATABASE_URL` defaults to `sqlite:///./plantcare.db`. When launched using the commands above, the database is in `backend/plantcare.db`. SQLAlchemy also supports other configured database URLs, including MySQL through the installed PyMySQL driver. Changing the URL does not migrate or copy existing SQLite data.
+
+The backend creates tables from its SQLAlchemy models at startup. This is convenient for a local project; schema changes for a deployed database should use a migration process. Users, plant records, and farm profiles are stored. Uploaded scan photos and chat histories are not.
+
+Passwords are hashed with Argon2. A signed session token is set in an HTTP-only cookie. CORS origins and cookie security are configurable through `FRONTEND_ORIGINS` and `COOKIE_SECURE`; match them to the deployed frontend and HTTPS setup before deployment.
+
+## API routes
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Basic API health response |
+| `POST` | `/api/auth/register` | Create account and start a session |
+| `POST` | `/api/auth/login` | Verify credentials and start a session |
+| `GET` | `/api/auth/me` | Return the signed-in account |
+| `POST` | `/api/auth/logout` | Clear the session cookie |
+| `PATCH` | `/api/auth/profile` | Update the account display name |
+| `GET`, `POST` | `/api/plants` | List or add the signed-in user's plants |
+| `DELETE` | `/api/plants/{plant_id}` | Remove one of the user's plants |
+| `GET`, `PUT` | `/api/advisor/profile` | Load or save farm context |
+| `GET` | `/api/advisor/briefing` | Return a weather-based checklist |
+| `POST` | `/api/advisor/chat` | Get a rules-based or hosted chat reply |
+| `POST` | `/api/diagnose` | Classify an uploaded plant photo |
+
+Most application routes require the session cookie. Request and response schemas are defined in `main.py` with Pydantic.

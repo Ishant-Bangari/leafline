@@ -1,13 +1,38 @@
 # Leafline frontend
 
-React + TypeScript frontend for the plant health project. The scan screen currently uses a clearly labeled demo result; it does not call a model or provide a real diagnosis.
+The frontend is a React 18 and TypeScript app built with Vite. It handles account screens, the saved plant list, photo capture and upload, weather lookup, and the farm-adviser conversation. The backend README describes the API and how to run both services.
 
 ## Start the frontend
 
-From this folder, install dependencies with `npm install`, then run `npm run dev`. Vite will print the local address to open in a browser.
+From this folder:
 
-The upload and camera controls create a local image preview. The weather panel uses Open-Meteo's geocoding and forecast APIs directly from the browser; the visitor can search a place or choose to share device location. Device location is only requested after that button is pressed. Open-Meteo asks for attribution and its free tier is for non-commercial use, so check its current terms before a public/commercial launch.
+```powershell
+npm install
+npm run dev
+```
 
-The app expects the FastAPI backend to be running at `http://127.0.0.1:8000`; Vite proxies `/api` requests there during local development. Account creation/sign-in, profile name changes, and plant lists use the backend and its SQLite database. See the backend README for startup steps.
+Vite prints the local browser address. The backend must also be running for account, saved-data, scan, and adviser features. In development, `vite.config.ts` forwards `/api` requests to `http://127.0.0.1:8000`.
 
-The plant diagnosis remains a demo. Weather is useful context, but crop-specific disease risk needs validated crop/pathogen rules or a separate model before the app should present disease forecasts. The later model integration can replace the demo action in `src/App.tsx` with an API request and real prediction data.
+To create a production frontend bundle:
+
+```powershell
+npm run build
+```
+
+## Data flow
+
+- `src/api.ts` defines the app's request helper and TypeScript API data types. It includes browser credentials so the backend's HTTP-only session cookie is sent with API requests.
+- Sign-in, account profile changes, plant lists, and farm profiles use the FastAPI backend.
+- Plant photos are sent to `POST /api/diagnose`. The result shown by the app comes from the backend's configured trained model; it is not a canned demo diagnosis. The browser checks JPG/PNG type and 10 MB maximum before upload.
+- The farm adviser sends the question, farm/weather context, recent turns, and—when relevant—the structured scan result to `POST /api/advisor/chat`. The image itself is not sent to the chat provider.
+- Conversation turns remain in browser memory for the current app session; they are not saved as chat history by the backend.
+
+Empty-state text, explanatory guide content, and the no-alerts message are static interface copy. They are not fake plant records or generated scan predictions.
+
+## Weather and location
+
+The browser calls Open-Meteo's geocoding and forecast APIs directly. A visitor can search for a place or choose the device-location option. The browser requests device location only after that option is selected. Weather values are used for the forecast and adviser context; they do not confirm or predict a plant disease.
+
+## Configuration
+
+The frontend uses relative `/api` paths in development. `VITE_API_URL` can set a different API base URL at build time. For a deployed app, configure it together with the backend's `FRONTEND_ORIGINS` and cookie security. Do not place Gemini or Hugging Face credentials in frontend variables or source files; provider calls belong to the backend.
